@@ -33,7 +33,10 @@ import docker
 import httpx
 import psutil
 import yaml
-from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+
+from app.hardening import issued_before, origin_allowed, parse_cutoff
 
 # ============================================
 # KONFIGŪRACIJA
@@ -65,6 +68,10 @@ STATS_REFRESH_INTERVAL_SECONDS = int(os.getenv("STATS_REFRESH_INTERVAL_SECONDS",
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 SESSION_TTL_DAYS = int(os.getenv("SESSION_TTL_DAYS", "7"))
+SESSIONS_VALID_AFTER = parse_cutoff(os.getenv("SESSIONS_VALID_AFTER"))
+ALLOWED_ORIGINS = {
+    origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "https://kondev.app").split(",") if origin.strip()
+}
 
 # Administratoriui rodomas vardas. SSO atveju username ateina iš Authentik
 # (pvz. "akadmin"); UI'e norim rodyti draugišką vardą "Konradas".
@@ -425,13 +432,14 @@ def _create_session(username: str, is_admin: bool = True, display_name: Optional
     is_admin: ar vartotojas administratorius (OIDC nustato pagal grupę).
     Senas /sso/login ir /api/login - adminai (default True)."""
     token = secrets.token_urlsafe(32)
-    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)
+    created = datetime.now(timezone.utc)
     with _sessions_lock:
         SESSIONS[token] = {
             "user": username,
             "is_admin": is_admin,
             "display_name": display_name or username,
-            "expires": expires,
+            "created": created,
+            "expires": created + timedelta(days=SESSION_TTL_DAYS),
         }
     return token
 
@@ -458,7 +466,7 @@ def current_session_info(
         with _sessions_lock:
             info = SESSIONS.get(session)
             if info:
-                if info["expires"] < datetime.now(timezone.utc):
+                if info["expires"] < datetime.now(timezone.utc) or issued_before(info["created"], SESSIONS_VALID_AFTER):
                     SESSIONS.pop(session, None)
                 else:
                     return info
@@ -493,6 +501,15 @@ app = FastAPI(
     description="Backend serverio valdymo skydeliui",
     version="0.1.0",
 )
+
+
+@app.middleware("http")
+async def check_origin(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if not origin_allowed(request.method, origin, request.headers.get("sec-fetch-site"), ALLOWED_ORIGINS):
+        logger.warning("Rejected %s request with origin %r", request.method, origin)
+        return JSONResponse(status_code=403, content={"detail": "Užklausos kilmė neleidžiama"})
+    return await call_next(request)
 
 
 # ---- /sso/login (admin SSO per Google) -----------------------------------

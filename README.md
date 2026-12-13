@@ -46,6 +46,8 @@ All settings come from `.env` (never committed). Key groups:
 - **Authentik API** (`AUTHENTIK_API_*`) — user management.
 - **Internal token** (`INTERNAL_API_TOKEN`) — shared secret used to propagate
   deactivation/deletion to the other services; must match their `.env`.
+- `ALLOWED_ORIGINS` – kableliais atskirtos leidžiamos naršyklės užklausų kilmės (numatytoji reikšmė `https://kondev.app`).
+- `SESSIONS_VALID_AFTER` – iki nurodyto UTC laiko (pvz., `2026-12-13T18:00:00Z`) sukurtos sesijos nebegalioja. Tuščia reikšmė patikrą išjungia.
 
 > **Security:** `.env` holds secrets (API tokens, admin password). It is
 > git-ignored and must never be committed.
